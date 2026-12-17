@@ -98,10 +98,11 @@ function main() {
   controls.target.copy(TARGET);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
-  controls.enablePan = false;
+  controls.enablePan = true;
   controls.minDistance = 1.5;
   controls.maxDistance = 6.5;
   controls.maxPolarAngle = Math.PI / 2 - 0.03;
+  controls.screenSpacePanning = true;
   controls.autoRotate = false;
   controls.autoRotateSpeed = 6.0;
   controls.update();
