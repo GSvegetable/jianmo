@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>山田 凉 · 360° 展示</title>
+<meta name="description" content="山田凉 360° 展示：拖拽旋转、惯性、逐帧。">
+<style>
+:root{
+  --ink:#16181d;
+  --muted:#8b8f98;
+  --line:#e6e7ea;
+  --accent:#3d6194;
+  --tint:#f2f5fa;
+  --dur:1ms;
+}
+@media (prefers-reduced-motion:no-preference){:root{--dur:160ms}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{
+  background:#fff;color:var(--ink);overflow:hidden;display:flex;
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.side{
+  width:280px;flex:none;padding:34px 28px 24px;
+  border-right:1px solid var(--line);display:flex;flex-direction:column;
+}
+.kicker{margin:0;font-size:11px;letter-spacing:.2em;color:var(--muted)}
+h1{margin:10px 0 6px;font:600 30px/1.2 "Songti SC","Noto Serif SC","Source Han Serif SC",serif;letter-spacing:.02em}
+.sub{margin:0;color:var(--muted);font-size:12.5px}
+.list-title{margin:38px 0 10px;font-size:11px;letter-spacing:.2em;color:var(--muted);font-weight:500}
+.outfits{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.outfits li{display:flex;align-items:center;gap:12px;padding:14px 10px;border-bottom:1px solid var(--line);position:relative}
+.outfits .no{width:20px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.outfits .name{flex:1}
+.outfits .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);padding:2px 7px;border-radius:6px}
+.outfits li.is-current{background:var(--tint)}
+.outfits li.is-current::before{content:"";position:absolute;left:0;top:-1px;bottom:-1px;width:2px;background:var(--accent)}
+.outfits li.is-current .name{font-weight:600}
+.outfits li.is-current .tag{color:var(--accent);border-color:#c9d6ea;background:#fff}
+.outfits li.is-todo .name{color:var(--muted)}
+.outfits li.is-todo .no{opacity:.6}
+.foot{margin-top:auto;padding-top:24px;color:var(--muted);font-size:12px;line-height:1.8}
+.foot b{font-weight:500;color:#6d727c}
+.stage{flex:1;position:relative;display:flex;align-items:center;justify-content:center;
+  cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.stage.is-drag{cursor:grabbing}
+.viewer{position:relative;height:min(calc(100vh - 150px),920px);aspect-ratio:768/1366}
+.viewer img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;visibility:hidden;pointer-events:none}
+.viewer img.is-on{visibility:visible}
+.hud{position:absolute;left:50%;bottom:26px;transform:translateX(-50%);
+  display:flex;flex-direction:column;align-items:center;gap:12px;pointer-events:none}
+.deg{font:500 22px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums}
+.deg .unit{color:var(--muted);font-size:14px;margin-left:2px}
+.track{position:relative;width:240px;height:1px;background:var(--line)}
+.track i{position:absolute;left:0;top:-5px;width:2px;height:11px;background:var(--accent);will-change:transform}
+.track b{position:absolute;top:-3px;width:1px;height:7px;background:var(--line)}
+.tools{position:absolute;right:28px;bottom:24px;display:flex;gap:8px}
+.tools button{font:inherit;font-size:12px;color:var(--ink);background:#fff;border:1px solid var(--line);
+  border-radius:8px;padding:7px 12px;cursor:pointer;transition:border-color var(--dur),background var(--dur)}
+.tools button:hover{border-color:#cfd3da}
+.tools button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.tools button[aria-pressed="true"]{color:var(--accent);border-color:#c9d6ea;background:var(--tint)}
+@media (max-width:860px){
+  body{flex-direction:column}
+  .side{width:auto;border-right:0;border-bottom:1px solid var(--line);padding:20px 20px 14px}
+  h1{font-size:24px;margin:8px 0 4px}
+  .list-title{margin:16px 0 8px}
+  .outfits{display:flex;gap:8px;border-top:0;overflow:auto;padding-bottom:2px}
+  .outfits li{flex:none;border:1px solid var(--line);border-radius:10px;padding:8px 10px;gap:8px}
+  .outfits li.is-current::before{display:none}
+  .foot{display:none}
+  .viewer{height:min(calc(100vh - 300px),620px)}
+  .tools{right:14px;top:12px;bottom:auto}
+  .hud{bottom:18px}
+}
+</style>
+</head>
+<body>
+<aside class="side">
+  <p class="kicker">360° 展示</p>
+  <h1>山田 凉</h1>
+  <p class="sub">Bocchi the Rock! · 山田リョウ</p>
+  <h2 class="list-title">服装</h2>
+  <ul class="outfits">
+    <li class="is-current" aria-current="true"><span class="no">01</span><span class="name">制服 半袖</span><span class="tag">当前</span></li>
+    <li class="is-todo" aria-disabled="true"><span class="no">02</span><span class="name">セーター</span><span class="tag">待添加</span></li>
+    <li class="is-todo" aria-disabled="true"><span class="no">03</span><span class="name">ライブTシャツ</span><span class="tag">待添加</span></li>
+  </ul>
+  <p class="foot"><b>拖拽</b> 旋转 · <b>← →</b> 逐帧 10°<br><b>双击</b> 回正 · <b>滚轮</b> 微调</p>
+</aside>
+<main class="stage" id="stage">
+  <div class="viewer" id="viewer" role="img" aria-label="山田凉 360 度旋转展示，当前 0 度">
+    <img class="is-on" src="frames/frame_01.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_02.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_03.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_04.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_05.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_06.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_07.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_08.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_09.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_10.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_11.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_12.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_13.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_14.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_15.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_16.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_17.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_18.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_19.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_20.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_21.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_22.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_23.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_24.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_25.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_26.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_27.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_28.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_29.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_30.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_31.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_32.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_33.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_34.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_35.jpg" width="768" height="1366" decoding="sync" alt="">
+    <img src="frames/frame_36.jpg" width="768" height="1366" decoding="sync" alt="">
+  </div>
+  <div class="hud">
+    <div class="deg"><span id="deg">0</span><span class="unit">°</span></div>
+    <div class="track" id="track"><b style="left:0"></b><b style="left:25%"></b><b style="left:50%"></b><b style="left:75%"></b><i id="mark"></i></div>
+  </div>
+  <div class="tools">
+    <button type="button" id="auto" aria-pressed="false">自动旋转</button>
+    <button type="button" id="reset">回正</button>
+  </div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var N = 36, STEP = 360 / N, SENS = 0.4, AUTO_SPEED = 36;
+  var viewer = document.getElementById('viewer');
+  var imgs = viewer.getElementsByTagName('img');
+  var stage = document.getElementById('stage');
+  var degEl = document.getElementById('deg');
+  var mark = document.getElementById('mark');
+  var track = document.getElementById('track');
+  var btnAuto = document.getElementById('auto');
+  var btnReset = document.getElementById('reset');
+  var reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  var angle = 0, vel = 0, dragging = false, auto = false, tween = null;
+  var lastX = 0, samples = [], raf = 0, lastFrame = 0;
+
+  function norm(a) { a = a % 360; return a < 0 ? a + 360 : a; }
+
+  function render() {
+    var a = norm(angle);
+    var i = Math.round(a / STEP) % N;
+    for (var k = 0; k < imgs.length; k++) {
+      if (k === i) { if (imgs[k].className !== 'is-on') imgs[k].className = 'is-on'; }
+      else if (imgs[k].className) { imgs[k].className = ''; }
+    }
+    var shown = Math.round(a) % 360;
+    if (degEl.textContent !== String(shown)) degEl.textContent = shown;
+    mark.style.transform = 'translateX(' + (shown / 360 * track.clientWidth).toFixed(2) + 'px)';
+    viewer.setAttribute('aria-label', '山田凉 360 度旋转展示，当前 ' + shown + ' 度');
+  }
+
+  function frame(now) {
+    var dt = lastFrame ? Math.min(0.05, (now - lastFrame) / 1000) : 0;
+    lastFrame = now;
+    if (tween) {
+      var p = Math.min(1, (now - tween.t0) / tween.dur);
+      angle = tween.from + tween.delta * (1 - Math.pow(1 - p, 3));
+      if (p >= 1) tween = null;
+    } else if (!dragging) {
+      if (auto) { angle += AUTO_SPEED * dt; }
+      else if (Math.abs(vel) > 1.5) { angle += vel * dt; vel *= Math.exp(-dt / 0.3); }
+      else { vel = 0; }
+    }
+    render();
+    if (dragging || auto || tween || Math.abs(vel) > 1.5) { raf = requestAnimationFrame(frame); }
+    else { raf = 0; lastFrame = 0; }
+  }
+  function wake() { if (!raf) { lastFrame = 0; raf = requestAnimationFrame(frame); } }
+
+  function setAuto(on) {
+    auto = on;
+    btnAuto.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (on) { vel = 0; tween = null; wake(); }
+  }
+
+  function tweenTo(target, dur) {
+    setAuto(false); vel = 0;
+    if (reduce) { angle = target; render(); return; }
+    var d = ((target - angle + 540) % 360) - 180;
+    tween = { t0: performance.now(), dur: dur, from: angle, delta: d };
+    wake();
+  }
+
+  stage.addEventListener('pointerdown', function (e) {
+    if (e.target.closest && e.target.closest('.tools')) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    dragging = true; tween = null; vel = 0; setAuto(false);
+    lastX = e.clientX; samples = [[performance.now(), angle]];
+    stage.classList.add('is-drag');
+    try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+    wake();
+  });
+
+  stage.addEventListener('pointermove', function (e) {
+    if (!dragging) return;
+    var now = performance.now();
+    angle += (e.clientX - lastX) * SENS;
+    lastX = e.clientX;
+    samples.push([now, angle]);
+    while (samples.length > 2 && now - samples[0][0] > 90) samples.shift();
+  });
+
+  function endDrag() {
+    if (!dragging) return;
+    dragging = false;
+    stage.classList.remove('is-drag');
+    if (samples.length >= 2 && !reduce) {
+      var a = samples[0], b = samples[samples.length - 1];
+      var dt = (b[0] - a[0]) / 1000;
+      if (dt > 0.012) vel = (b[1] - a[1]) / dt;
+    }
+    samples = [];
+    wake();
+  }
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+
+  stage.addEventListener('wheel', function (e) {
+    var d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    if (!d) return;
+    e.preventDefault();
+    setAuto(false); tween = null; vel = 0;
+    angle += d * 0.12;
+    wake();
+  }, { passive: false });
+
+  stage.addEventListener('dblclick', function (e) {
+    if (e.target.closest && e.target.closest('.tools')) return;
+    tweenTo(0, 380);
+  });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      var dir = e.key === 'ArrowRight' ? 1 : -1;
+      tweenTo((Math.round(angle / STEP) + dir) * STEP, 140);
+      e.preventDefault();
+    } else if (e.key === 'Home' || e.key === '0') {
+      tweenTo(0, 320);
+      e.preventDefault();
+    }
+  });
+
+  btnAuto.addEventListener('click', function () { setAuto(!auto); });
+  btnReset.addEventListener('click', function () { tweenTo(0, 380); });
+  window.addEventListener('resize', render);
+
+  for (var n = 0; n < imgs.length; n++) {
+    if (imgs[n].decode) { try { imgs[n].decode().catch(function () {}); } catch (err) {} }
+  }
+  render();
+})();
+</script>
+</body>
+</html>
