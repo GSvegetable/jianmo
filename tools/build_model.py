@@ -1,30 +1,29 @@
 #!/usr/bin/env python3
-# 山田凉 3D 模型生成器：SDF 平滑布尔 + surface nets 等值面提取。
+# 山田凉 3D 模型生成器：SDF 平滑布尔 + surface nets 等值面提取 + AO 烘焙。
 # 输出 model.js（量化分块二进制），供 Three.js 直接加载。
-#
-#   main     全身，3.5 mm 体素
-#   features 五官，1.5 mm 体素，贴在脸部曲面上
-#
-# 用法:  python3 tools/build_model.py
 import numpy as np, base64, json, time, os
 
+# 材质：颜色 + 粗糙度
 MATS = {
-    'skin':   (247, 224, 208),
-    'hair':   (64,  104, 160),
-    'shirt':  (244, 244, 240),
-    'inner':  (38,  42,  62),
-    'skirt':  (40,  48,  88),
-    'tights': (26,  26,  30),
-    'shoe':   (128, 62,  40),
-    'sclera': (250, 250, 248),
-    'iris':   (168, 128, 40),
-    'pupil':  (30,  26,  34),
-    'lid':    (36,  44,  72),
-    'ribbon': (34,  40,  64),
-    'mouth':  (132, 72,  70),
+    'skin':   ((247, 224, 208), 0.58),
+    'hair':   ((64,  104, 160), 0.55),
+    'hair_in':((44,  72,  118), 0.55),
+    'shirt':  ((244, 244, 240), 0.86),
+    'inner':  ((38,  42,  62),  0.80),
+    'skirt':  ((40,  48,  88),  0.82),
+    'tights': ((26,  26,  30),  0.62),
+    'shoe':   ((128, 62,  40),  0.34),
+    'sclera': ((250, 250, 248), 0.30),
+    'iris':   ((168, 128, 40),  0.28),
+    'pupil':  ((30,  26,  34),  0.28),
+    'lid':    ((36,  44,  72),  0.45),
+    'ribbon': ((34,  40,  64),  0.60),
+    'mouth':  ((132, 72,  70),  0.50),
+    'brow':   ((44,  70,  112), 0.60),
 }
 MAT_NAMES = list(MATS.keys())
-MAT_RGB = np.array([MATS[k] for k in MAT_NAMES], dtype=np.float32) / 255.0
+MAT_RGB = np.array([MATS[k][0] for k in MAT_NAMES], dtype=np.float32) / 255.0
+MAT_ROUGH = np.array([MATS[k][1] for k in MAT_NAMES], dtype=np.float32)
 
 
 def sd_ellipsoid(P, c, r):
@@ -55,6 +54,18 @@ def sd_rbox_rot(P, c, half, r, deg):
     d = np.abs(np.stack([x, y, q[:, 2]], axis=1)) - (np.asarray(half, np.float32) - r)
     return np.linalg.norm(np.maximum(d, 0.0), axis=1) + np.minimum(d.max(axis=1), 0.0) - r
 
+
+def sd_capped_cone(P, a, b, ra, rb):
+    # 平端帽圆台：端面是平的，不像胶囊那样拱出半球
+    a = np.asarray(a, np.float32); b = np.asarray(b, np.float32)
+    ba = b - a; L = float(np.linalg.norm(ba)); u = ba / L
+    pa = P - a
+    t = pa @ u
+    rad = np.linalg.norm(pa - np.outer(t, u), axis=1)
+    r = ra + (rb - ra) * np.clip(t / L, 0.0, 1.0)
+    d_rad = rad - r
+    d_ax = np.maximum(-t, t - L)
+    return np.minimum(np.maximum(d_rad, d_ax), 0.0) + np.sqrt(np.maximum(d_rad, 0.0) ** 2 + np.maximum(d_ax, 0.0) ** 2)
 
 def smin(a, b, k):
     if k <= 0:
@@ -114,10 +125,11 @@ def build_body():
         t = np.clip((y0 - y) / (y0 - y1), 0.0, 1.0)
         r = 0.104 + (0.168 - 0.104) * t
         th = np.arctan2(x, z)
-        r = r + 0.0065 * t * np.cos(20.0 * th)
+        r = r + 0.0090 * t * np.cos(22.0 * th)
         d_side = np.sqrt(x * x + z * z) - r
         return np.maximum(d_side, np.maximum(y - y0, y1 - y))
     M.add(skirt, 'skirt', 0.004)
+    M.add(lambda P: sd_capped_cone(P, (0.0, 0.995, 0.0), (0.0, 0.962, 0.0), 0.107, 0.109), 'skirt', 0.003)
 
     def torso(P):
         q = P.copy(); q[:, 2] = (q[:, 2] - 0.004) / 0.78
@@ -128,9 +140,15 @@ def build_body():
     M.add(lambda P: sd_round_cone(P, (-0.088, 1.262, -0.004), (0.088, 1.262, -0.004), 0.040, 0.040), 'shirt', 0.028)
 
     for sx in (-1, 1):
-        M.add(lambda P, sx=sx: sd_round_cone(P, (sx*0.100, 1.256, -0.004), (sx*0.119, 1.162, -0.004), 0.042, 0.040), 'shirt', 0.005)
+        M.add(lambda P, sx=sx: sd_capped_cone(P, (sx*0.078, 1.270, -0.004), (sx*0.119, 1.162, -0.004), 0.036, 0.040), 'shirt', 0.005)
         M.add(lambda P, sx=sx: sd_round_cone(P, (sx*0.118, 1.170, -0.004), (sx*0.134, 0.872, 0.010), 0.032, 0.026), 'inner', 0.005)
-        M.add(lambda P, sx=sx: sd_ellipsoid(P, (sx*0.138, 0.800, 0.018), (0.021, 0.048, 0.022)), 'skin', 0.007)
+        # 手掌 + 四指 + 拇指
+        M.add(lambda P, sx=sx: sd_ellipsoid(P, (sx*0.138, 0.812, 0.018), (0.021, 0.032, 0.016)), 'skin', 0.006)
+        for fi in range(4):
+            fx = sx * (0.124 + fi * 0.0095)
+            ln = 0.052 - abs(fi - 1.5) * 0.006
+            M.add(lambda P, fx=fx, ln=ln, sx=sx: sd_round_cone(P, (fx, 0.790, 0.020), (fx, 0.790 - ln, 0.024), 0.0062, 0.0050), 'skin', 0.003)
+        M.add(lambda P, sx=sx: sd_round_cone(P, (sx*0.122, 0.818, 0.030), (sx*0.112, 0.778, 0.038), 0.0068, 0.0052), 'skin', 0.003)
 
     M.add(lambda P: sd_round_cone(P, (0.0, 1.288, 0.0), (0.0, 1.392, 0.004), 0.029, 0.028), 'skin', 0.010)
 
@@ -152,6 +170,9 @@ def build_body():
         d = smax(dome, -window, 0.010)
         bangs = sd_ellipsoid(P, (0.0, 1.499, 0.079), (0.077, 0.031, 0.030))
         d = smin(d, bangs, 0.016)
+        for cx in (-0.046, -0.015, 0.016, 0.047):
+            clump = sd_ellipsoid(P, (cx, 1.482, 0.086), (0.017, 0.026, 0.012))
+            d = smin(d, clump, 0.010)
         back = sd_ellipsoid(P, (0.0, 1.410, -0.062), (0.088, 0.066, 0.054))
         d = smin(d, back, 0.022)
         for sx in (-1, 1):
@@ -174,8 +195,12 @@ def build_features(body):
         M.add(lambda P, ex=ex, ey=ey, z0=z0: sd_ellipsoid(P, (ex, ey - 0.0025, z0 - 0.0015), (0.0052, 0.0075, 0.0038)), 'pupil', 0.0)
         M.add(lambda P, ex=ex, ey=ey, z0=z0: sd_ellipsoid(P, (ex, ey + 0.0140, z0 - 0.0020), (0.0185, 0.0068, 0.0060)), 'lid', 0.0)
         M.add(lambda P, ex=ex, ey=ey, z0=z0, sx=sx: sd_ellipsoid(P, (ex - sx * 0.0058, ey + 0.0040, z0 + 0.0003), (0.0032, 0.0036, 0.0024)), 'sclera', 0.0)
+        bz = surface_z(body, sx * 0.036, 1.4745)
+        M.add(lambda P, sx=sx, bz=bz: sd_round_cone(P, (sx*0.022, 1.4740, bz - 0.0010), (sx*0.052, 1.4785, bz - 0.0030), 0.0032, 0.0024), 'brow', 0.0)
     mz = surface_z(body, 0.0, 1.3915)
     M.add(lambda P, mz=mz: sd_ellipsoid(P, (0.0, 1.3915, mz - 0.0010), (0.0110, 0.0028, 0.0060)), 'mouth', 0.0)
+    nz = surface_z(body, 0.0, 1.4245)
+    M.add(lambda P, nz=nz: sd_ellipsoid(P, (0.0, 1.4245, nz + 0.0006), (0.0042, 0.0060, 0.0044)), 'skin', 0.004)
     return M
 
 
@@ -228,6 +253,15 @@ def surface_nets(v, origin, h):
     return verts.astype(np.float32), tris.astype(np.int32)
 
 
+def bake_ao(M, verts, nrm):
+    occ = np.zeros(len(verts), dtype=np.float32)
+    for h in (0.006, 0.012, 0.020, 0.032, 0.048):
+        s = M.eval(verts + nrm * h)[0]
+        occ += np.clip((h - s) / h, 0.0, 1.0)
+    ao = np.clip(1.0 - occ / 5.0 * 1.15, 0.0, 1.0)
+    return ao
+
+
 def mesh_from(M, lo, hi, voxel, slab=24):
     lo = np.asarray(lo, np.float32); hi = np.asarray(hi, np.float32)
     n = np.ceil((hi - lo) / voxel).astype(int) + 1
@@ -250,15 +284,39 @@ def mesh_from(M, lo, hi, voxel, slab=24):
         nrm[:, ax] = M.eval(dp)[0] - M.eval(dm)[0]
     nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
     _, mi = M.eval(verts)
-    col = (MAT_RGB[mi] * 255).astype(np.uint8)
-    return verts, nrm.astype(np.float32), col, tris
+    col = MAT_RGB[mi].copy()
+    ao = bake_ao(M, verts, nrm)
+    rough = MAT_ROUGH[mi].copy()
+    return verts, nrm.astype(np.float32), col, tris, ao, rough, mi
 
 
-def encode(verts, nrm, col, tris, bands=10):
+def tint(verts, col, mi):
+    """头发上下渐变 + 脸颊腮红（只改颜色，不动几何）"""
+    hair = MAT_NAMES.index('hair')
+    hm = (mi == hair)
+    if hm.any():
+        y = verts[hm, 1]
+        t = np.clip((y - 1.38) / (1.60 - 1.38), 0.0, 1.0)
+        col[hm] *= (0.74 + 0.34 * t)[:, None]
+    skin = MAT_NAMES.index('skin')
+    for sx in (-1, 1):
+        d = np.sqrt((verts[:, 0] - sx * 0.046) ** 2 + (verts[:, 1] - 1.418) ** 2 + (verts[:, 2] - 0.070) ** 2)
+        w = np.clip(1.0 - d / 0.022, 0.0, 1.0) ** 1.5
+        w = w * (mi == skin)
+        col[:, 0] = col[:, 0] * (1 - w) + 0.99 * w
+        col[:, 1] = col[:, 1] * (1 - w) + 0.74 * w
+        col[:, 2] = col[:, 2] * (1 - w) + 0.72 * w
+    return col
+
+
+def encode(verts, nrm, col, ao, rough, tris, bands=10):
     lo = verts.min(axis=0); hi = verts.max(axis=0)
     span = np.maximum(hi - lo, 1e-6)
     q = np.clip(np.round((verts - lo) / span * 65535.0), 0, 65535).astype(np.uint16)
     nq = np.clip(np.round(nrm * 127.0), -127, 127).astype(np.int8)
+    c8 = np.clip(np.round(col * 255.0), 0, 255).astype(np.uint8)
+    a8 = np.clip(np.round(ao * 255.0), 0, 255).astype(np.uint8)
+    r8 = np.clip(np.round(rough * 255.0), 0, 255).astype(np.uint8)
     cy = verts[tris].mean(axis=1)[:, 1]
     band = np.clip(np.floor((cy - lo[1]) / span[1] * bands).astype(int), 0, bands - 1)
     parts = []
@@ -272,7 +330,9 @@ def encode(verts, nrm, col, tris, bands=10):
         parts.append({
             'positions': base64.b64encode(q[u].tobytes()).decode(),
             'normals': base64.b64encode(nq[u].tobytes()).decode(),
-            'colors': base64.b64encode(col[u].tobytes()).decode(),
+            'colors': base64.b64encode(c8[u].tobytes()).decode(),
+            'ao': base64.b64encode(a8[u].tobytes()).decode(),
+            'rough': base64.b64encode(r8[u].tobytes()).decode(),
             'indices': base64.b64encode(inv.reshape(-1, 3).astype(np.uint16).tobytes()).decode(),
             'vertexCount': int(len(u)),
             'triCount': int(len(sel)),
@@ -284,12 +344,22 @@ def encode(verts, nrm, col, tris, bands=10):
 def build(out_path):
     t0 = time.time()
     body = build_body()
-    v, n, c, t = mesh_from(body, [-0.26, -0.02, -0.24], [0.26, 1.66, 0.26], 0.0035)
-    print('main: %d verts, %d tris' % (len(v), len(t)))
+    v, n, c, t, ao, rough, mi = mesh_from(body, [-0.26, -0.02, -0.24], [0.26, 1.66, 0.26], 0.0035)
+    sk = MAT_NAMES.index('skirt')
+    waist = (np.abs(v[:, 0]) < 0.115) & (np.abs(v[:, 2]) < 0.115) & (v[:, 1] > 0.93) & (v[:, 1] < 0.997)
+    mi[waist] = sk; c[waist] = MAT_RGB[sk]; rough[waist] = MAT_ROUGH[sk]
+    # 腰线处做 10 mm 的柔和过渡，避免顶点色锯齿
+    wb = (np.abs(v[:, 0]) < 0.115) & (np.abs(v[:, 2]) < 0.115) & (v[:, 1] > 0.986) & (v[:, 1] < 1.008)
+    tt = np.clip((v[wb, 1] - 0.992) / 0.010, 0.0, 1.0)
+    tt = tt * tt * (3.0 - 2.0 * tt)
+    c[wb] = MAT_RGB[sk] * (1.0 - tt)[:, None] + c[wb] * tt[:, None]
+    c = tint(v, c, mi)
+    print('main: %d verts, %d tris, ao mean %.3f' % (len(v), len(t), float(ao.mean())))
     feat = build_features(body)
-    fv, fn, fc, ft = mesh_from(feat, [-0.065, 1.375, 0.060], [0.065, 1.485, 0.105], 0.0015)
+    fv, fn, fc, ft, fao, frough, _ = mesh_from(feat, [-0.065, 1.375, 0.060], [0.065, 1.490, 0.105], 0.0015)
     print('features: %d verts, %d tris' % (len(fv), len(ft)))
-    payload = {'main': encode(v, n, c, t), 'features': encode(fv, fn, fc, ft), 'height': float(v[:, 1].max())}
+    payload = {'main': encode(v, n, c, ao, rough, t), 'features': encode(fv, fn, fc, fao, frough, ft),
+               'height': float(v[:, 1].max())}
     with open(out_path, 'w') as f:
         f.write('window.__RYO_MODEL__=' + json.dumps(payload, separators=(',', ':')) + ';\n')
     print('wrote %s  %.2f MB  %.1fs' % (out_path, os.path.getsize(out_path) / 1e6, time.time() - t0))
