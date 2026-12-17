@@ -1,0 +1,13 @@
+{
+  "name": "jianmo",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "esbuild app.js --bundle --format=iife --minify --outfile=app.bundle.js",
+    "model": "python3 tools/build_model.py"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  }
+}
